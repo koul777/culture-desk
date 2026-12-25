@@ -22,6 +22,8 @@ const routes = [
   ['/api/bootstrap', 'bootstrap'],
   [`/api/performances?${window}`, 'national-search'],
   [`/api/performances?${window}&cities=yeosu,wonju`, 'regional-search'],
+  [`/api/performances?${window}&q=${encodeURIComponent('예술의전당')}`, 'keyword-search'],
+  [`/api/map?${window}&q=${encodeURIComponent('콘서트')}`, 'keyword-map'],
   [`/api/map?${window}`, 'national-map'],
   [`/api/map?${window}&cities=yeosu,wonju`, 'regional-map'],
   [`/api/performances/${firstId}`, 'detail'],

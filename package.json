@@ -10,6 +10,7 @@
     "dev": "node --import tsx scripts/dev.ts",
     "build": "tsc --noEmit && vite build",
     "start": "node --import tsx server/index.ts",
+    "demo": "node --import tsx scripts/demo.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "quality": "node scripts/quality.mjs",
