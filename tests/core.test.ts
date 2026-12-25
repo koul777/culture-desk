@@ -219,7 +219,8 @@ test('store: date overlap, city, source, bookmark, literal search and pagination
   store.upsert(performance('later', { startDate: '2026-02-01', endDate: '2026-02-02' }));
   const result = store.search({ cities: TEST_CITY.id, from: TEST_FROM, to: TEST_TO, source: 'kopis', bookmarked: 'true' });
   assert.equal(result.total, 1); assert.equal(result.items[0].id, id);
-  assert.equal(store.search({ q: "%' OR 1=1 --" }).total, 0);
+  // Words of marks alone are left out, so the wildcard is tried inside a word that is compared as typed.
+  assert.equal(store.search({ q: "%' OR 1%1 --" }).total, 0);
   assert.equal(store.search({ q: "%_' OR 1=1 --" }).total, 1);
   const first = store.search({ limit: '1', page: '1' });
   const second = store.search({ limit: '1', page: '2' });
@@ -418,7 +419,7 @@ test('export: two sheets preserve literal formula-looking strings, Korean, URL, 
   store.bookmark(ids[0], true, 'TEST changed after snapshot');
   const bytes = await pendingExport;
   const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(bytes as any);
-  assert.deepEqual(workbook.worksheets.map(sheet => sheet.name), ['공연 목록', '조회 근거']);
+  assert.deepEqual(workbook.worksheets.map(sheet => sheet.name), ['공연 목록', '조회 근거', '지역별 건수']);
   const sheet = workbook.getWorksheet('공연 목록')!;
   assert.equal(sheet.rowCount, ids.length + 1);
   assert.deepEqual(sheet.getColumn(2).values.slice(2).sort(), [...titles].sort());

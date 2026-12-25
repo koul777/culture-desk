@@ -17,9 +17,31 @@ export interface Task {
 type Row = Record<string, any>;
 // Rows that miss one word are not checked for the next, so a pasted title plus a venue stays cheap.
 const MAX_KEYWORDS = 50;
-/** Every word must appear in the title or venue, ignoring spaces: "예술의 전당" and "예술의전당" are the same hall. */
-function keywordTerms(q: string): string[] {
-  return [...new Set(q.normalize('NFC').split(/\s+/).filter(Boolean))].slice(0, MAX_KEYWORDS);
+/** Letters and digits only, so that "K-POP", "V.O.S" and "예술의전당 [서울]" are found however their marks are typed. Lines stay apart. */
+const searchLetters = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\n]+/gu, '');
+// Every keyword search reads the same titles and venues, so their letters are worked out once.
+const rowLetters = new Map<string, string>();
+function cachedLetters(text: string): string {
+  let letters = rowLetters.get(text);
+  if (letters === undefined) {
+    if (rowLetters.size >= 20_000) rowLetters.clear();
+    rowLetters.set(text, letters = searchLetters(text));
+  }
+  return letters;
+}
+const AROUND = /^["'“”‘’()[\]{}<>〈〉《》「」『』,.:;!?~]+|["'“”‘’()[\]{}<>〈〉《》「」『』,.:;!?~]+$/g;
+/**
+ * Every word must appear in the title or venue, ignoring spaces and punctuation: "예술의 전당" and "예술의전당" are the same hall.
+ * A word with only digits or up to two Latin letters left, such as "1&1" or "R&B", would match unrelated text, so it is compared as typed,
+ * without the quotes, brackets or commas around it.
+ */
+function keywordTerms(q: string): { value: string; asTyped: boolean }[] {
+  const words = [...new Set(q.normalize('NFC').split(/\s+/).filter(Boolean))].map(word => ({ word, letters: searchLetters(word) }));
+  const named = words.filter(({ letters }) => letters);
+  return (named.length ? named : words).slice(0, MAX_KEYWORDS).map(({ word, letters }) => {
+    const asTyped = !/[^\x00-\x7f]/.test(letters) && letters.replace(/\d/g, '').length < 3;
+    return { value: asTyped ? word.replace(AROUND, '') || word : letters, asTyped };
+  });
 }
 /** "8세" must not match "18세": a leading number is compared as a whole number. */
 function agePattern(age: string): { sql: string; value: string } {
@@ -42,6 +64,7 @@ export class Store {
     this.defaultCities = defaults;
     if (filename !== ':memory:') mkdirSync(path.dirname(filename), { recursive: true });
     this.db = new DatabaseSync(filename);
+    this.db.function('search_letters', { deterministic: true }, text => cachedLetters(String(text ?? '')));
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS cities(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -179,8 +202,9 @@ export class Store {
     if (filters.source) { clauses.push('p.source=?'); params.push(filters.source); }
     if (filters.genre) { clauses.push("json_extract(p.data,'$.genre')=?"); params.push(filters.genre); }
     // The line break keeps a word from matching across the end of a title and the start of a venue.
-    for (const term of keywordTerms(filters.q || '')) {
-      clauses.push("instr(replace(lower(json_extract(p.data,'$.title') || char(10) || json_extract(p.data,'$.venue')),' ',''),lower(?))>0"); params.push(term);
+    for (const { value, asTyped } of keywordTerms(filters.q || '')) {
+      const text = "json_extract(p.data,'$.title') || char(10) || json_extract(p.data,'$.venue')";
+      clauses.push(asTyped ? `instr(replace(lower(${text}),' ',''),lower(?))>0` : `instr(search_letters(${text}),?)>0`); params.push(value);
     }
     if (filters.bookmarked === 'true') clauses.push('b.performance_id IS NOT NULL');
     if (filters.status === 'upcoming') { clauses.push('p.start_date>?'); params.push(today()); }

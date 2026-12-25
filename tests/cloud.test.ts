@@ -236,7 +236,7 @@ test('public JSON and Excel omit prior personal data while keeping it intact in 
     const exported=await handleCloudRequest(request('/api/export.xlsx'),options);assert.equal(exported.status,200);
     const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(Buffer.from(await exported.arrayBuffer()) as any);
     const contents=JSON.stringify(workbook.model);assert.ok(!contents.includes(note));assert.ok(!contents.includes('기획 메모'));
-    assert.equal(workbook.getWorksheet('공연 목록')!.columnCount,21);
+    assert.equal(workbook.getWorksheet('공연 목록')!.columnCount,22);
     for(const route of ['/api/performances','/api/map','/api/export.xlsx']){
       for(const value of ['true','false'])assert.equal((await handleCloudRequest(request(`${route}?bookmarked=${value}`),options)).status,400);
     }
@@ -277,7 +277,7 @@ test('local search mode omits notes from Excel while explicitly permitted launch
   try{
     const exported=await app.inject('/api/export.xlsx');assert.equal(exported.statusCode,200);
     const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(exported.rawPayload as any);
-    assert.ok(!JSON.stringify(workbook.model).includes(note));assert.equal(workbook.getWorksheet('공연 목록')!.columnCount,21);
+    assert.ok(!JSON.stringify(workbook.model).includes(note));assert.equal(workbook.getWorksheet('공연 목록')!.columnCount,22);
     const headers={'x-culture-request':'1','content-type':'application/json'};
     const blocked=await app.inject({method:'PUT',url:`/api/performances/${id}/bookmark`,headers,payload:{bookmarked:false}});assert.equal(blocked.statusCode,404);
     const response=await app.inject({method:'POST',url:'/api/shutdown',headers,payload:{}});assert.equal(response.statusCode,200);

@@ -880,3 +880,15 @@ input, select, textarea { font-size: 14px; }
 .map-module-state { display: grid; place-items: center; padding: 24px; text-align: center; }
 .map-module-state > div { display: grid; justify-items: center; gap: 12px; max-width: 32em; }
 .map-module-state p { color: var(--ink-2); }
+
+/* Search words that name a region, a genre or a price, offered as conditions. */
+.word-hints { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; }
+.word-hints p { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.word-hints .button { max-width: 100%; height: auto; min-height: 36px; white-space: normal; text-align: left; }
+@media (pointer: coarse) { .word-hints .button { min-height: 44px; } }
+
+/* A run that has no show on the searched dates. The whole text is readable, unlike the other card facts. */
+.card-facts p.off-schedule, .period-cell .off-schedule { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 13px; line-height: 1.5; font-weight: 500; color: var(--warn-ink); }
+.card-facts p.off-schedule span { white-space: normal; overflow: visible; }
+.off-schedule svg { flex: none; margin-top: 2px; color: var(--warn-ink); }
+.is-compact-card .card-facts p.off-schedule { font-size: 12px; }

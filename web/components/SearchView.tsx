@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, CalendarDays, Check, FileSpreadsheet, LayoutGrid, ListChecks, LoaderCircle, Map, RefreshCw, Search, SlidersHorizontal, Table2 } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Check, FileSpreadsheet, LayoutGrid, ListChecks, ListFilter, LoaderCircle, Map, RefreshCw, Search, SlidersHorizontal, Table2 } from 'lucide-react';
 import type { MapResult, SearchResult } from '../../shared/types';
 import { api, downloadExport, errorText } from '../api';
 import { useDesk } from '../desk';
@@ -8,6 +8,7 @@ import { SOURCES, formatDate, formatDateTime, formatPeriod, isIsoDate, number, s
 import { useDebounced } from '../lib/hooks';
 import { markAfterPaint, markPerformance, type ResultTrace } from '../lib/performance';
 import { activeSummary, sourceState } from '../lib/runs';
+import { wordHints } from '../lib/word-hints';
 import {
   Badge, Callout, CityCell, GenreCell, PeriodCell, PriceCell, SourceCell, TitleCell, VenueCell,
 } from './Cells';
@@ -73,6 +74,7 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
   const fromInvalid = !isIsoDate(filters.from) || reversedPeriod;
   const toInvalid = !isIsoDate(filters.to) || reversedPeriod;
   const hasData = boot.sources.some(s => s.count > 0);
+  const hints = useMemo(() => wordHints({ ...filters, q }, boot.cities), [filters, q, boot.cities]);
 
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -214,6 +216,12 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
               </div>
               <button type="button" className={`button filter-toggle${filtersOpen ? ' is-open' : ''}`} aria-expanded={filtersOpen} aria-controls="search-filters" onClick={() => setFiltersOpen(o => !o)}><SlidersHorizontal size={17} aria-hidden="true" />상세 조건{changed > 0 && <span className="filter-count">{changed}</span>}</button>
             </div>
+            {hints.length > 0 && (
+              <div className="word-hints">
+                <p>검색어는 공연명과 공연장 이름에서만 찾습니다. 지역·장르 조건으로 찾으려면 누르세요.</p>
+                {hints.map(hint => <button key={hint.label} type="button" className="button button-small" onClick={() => setFilters({ ...filters, ...hint.patch })}><ListFilter size={14} aria-hidden="true" />{hint.label} 찾기</button>)}
+              </div>
+            )}
             {problem && <p id={periodErrorId} className="field-error" role="alert">{problem}</p>}
           </div>
           <FilterPanel filters={filters} onChange={setFilters} onReset={() => setFilters(base)} open={filtersOpen} />
@@ -280,13 +288,13 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
                   trace={mapResult && mapTrace.current?.result === mapResult ? mapTrace.current.context : searchTrace.current ? { ...searchTrace.current.context, dataSource: 'page' } : undefined} />
                 <div className="map-results-column">
                   <div className="map-list-heading"><span>공연 둘러보기</span><span>{number(start)}–{number(end)} / {number(result.total)}건</span></div>
-                  <div className="map-result-list">{result.items.map(p => <PerformanceCard key={p.id} item={p} compact active={focusedId === p.id} onLocate={() => locatePerformance(p.id)} />)}{!result.items.length && <div className="empty"><Search size={28} aria-hidden="true" /><h3>조건에 맞는 자료가 없습니다</h3><p>기간을 넓히거나 상세 조건을 조정해 보세요.</p><button type="button" className="button" onClick={() => setFilters(base)}>조건 초기화</button></div>}</div>
+                  <div className="map-result-list">{result.items.map(p => <PerformanceCard key={p.id} item={p} period={effective} compact active={focusedId === p.id} onLocate={() => locatePerformance(p.id)} />)}{!result.items.length && <div className="empty"><Search size={28} aria-hidden="true" /><h3>조건에 맞는 자료가 없습니다</h3><p>기간을 넓히거나 상세 조건을 조정해 보세요.</p><button type="button" className="button" onClick={() => setFilters(base)}>조건 초기화</button></div>}</div>
                 </div>
               </div>
               <p className="map-scope-note">{mapResult ? `검색 결과 ${number(mapResult.items.length)}건 중 위치가 확인된 공연을 지도에 표시합니다.${mapResult.truncated ? ` 전체 ${number(mapResult.total)}건 중 일부를 조회했습니다. 지역·기간을 좁히면 나머지 공연도 확인할 수 있습니다.` : ''}` : mapFailed ? '전체 지도 자료를 불러오지 못해 현재 목록 페이지만 표시합니다.' : '공연장 위치를 불러오는 중입니다.'} 목록은 페이지 단위로 표시합니다.</p>
             </>}
 
-            {result && !problem && display === 'cards' && result.items.length > 0 && <div className="performance-grid">{result.items.map(p => <PerformanceCard key={p.id} item={p} />)}</div>}
+            {result && !problem && display === 'cards' && result.items.length > 0 && <div className="performance-grid">{result.items.map(p => <PerformanceCard key={p.id} item={p} period={effective} />)}</div>}
 
             {result && !problem && display !== 'map' && (result.items.length ? display === 'table' && (
               <div className="table-wrap">
@@ -308,7 +316,7 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
                       <tr key={p.id}>
                         <td data-label="도시"><CityCell item={p} /></td>
                         <th scope="row" className="col-title"><TitleCell item={p} /></th>
-                        <td data-label="기간"><PeriodCell item={p} /></td>
+                        <td data-label="기간"><PeriodCell item={p} period={effective} /></td>
                         <td data-label="장르"><GenreCell item={p} /></td>
                         <td data-label="공연장"><VenueCell item={p} /></td>
                         <td data-label="관람료"><PriceCell item={p} /></td>

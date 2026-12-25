@@ -3,11 +3,11 @@ import { ArrowUpRight, Box, CalendarDays, MapPin, Ticket, Theater } from 'lucide
 import type { Performance } from '../../shared/types';
 import { useDesk } from '../desk';
 import { cityName, formatPeriod, priceSummary, safeUrl, showStatus, STATUS_LABEL } from '../lib/format';
-import { Badge, SourceCell } from './Cells';
+import { Badge, OffSchedule, SourceCell, type Period } from './Cells';
 import { canViewVenue3D, Venue3D } from './Venue3D';
 
-export function PerformanceCard({ item, compact = false, active = false, onLocate }: {
-  item: Performance; compact?: boolean; active?: boolean; onLocate?: () => void;
+export function PerformanceCard({ item, period, compact = false, active = false, onLocate }: {
+  item: Performance; period?: Period; compact?: boolean; active?: boolean; onLocate?: () => void;
 }) {
   const { boot, openDetail } = useDesk();
   const [imageFailed, setImageFailed] = useState(false);
@@ -28,6 +28,7 @@ export function PerformanceCard({ item, compact = false, active = false, onLocat
         <h3><button type="button" onClick={() => openDetail(item.id)}>{item.title || '제목 미상'}</button></h3>
         <div className="card-facts">
           <p className="card-date"><CalendarDays size={15} aria-hidden="true" /><span>{formatPeriod(item.startDate, item.endDate)}</span></p>
+          <OffSchedule item={item} period={period} />
           <p><MapPin size={15} aria-hidden="true" /><span title={item.venue}>{item.venue || '공연장 정보 없음'}</span></p>
           <p><Ticket size={15} aria-hidden="true" /><span title={price.text}>{price.text}</span></p>
         </div>

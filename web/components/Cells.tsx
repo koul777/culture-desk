@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { CircleAlert, Info, TriangleAlert } from 'lucide-react';
+import { CalendarX2, CircleAlert, Info, TriangleAlert } from 'lucide-react';
+import { OFF_SCHEDULE, offSchedule, scheduleText } from '../../shared/schedule';
 import type { Performance } from '../../shared/types';
 import { useDesk } from '../desk';
 import {
@@ -50,13 +51,21 @@ export function TitleCell({ item, extra }: { item: Performance; extra?: ReactNod
   );
 }
 
-export function PeriodCell({ item }: { item: Performance }) {
+export interface Period { from: string; to: string }
+/** Says that a run on screen has no show on the searched dates, with the weekdays it does play. */
+export function OffSchedule({ item, period }: { item: Performance; period?: Period }) {
+  if (!period || !offSchedule(item, period.from, period.to)) return null;
+  return <p className="off-schedule"><CalendarX2 size={15} aria-hidden="true" /><span>{OFF_SCHEDULE} · {scheduleText(item.schedule)}</span></p>;
+}
+
+export function PeriodCell({ item, period }: { item: Performance; period?: Period }) {
   const { boot } = useDesk();
   const status = showStatus(item, boot.today);
   return (
     <div className="period-cell">
       <span className="nums">{formatPeriod(item.startDate, item.endDate)}</span>
       {status && <Badge tone={status === 'ongoing' ? 'accent' : status === 'upcoming' ? 'ok' : 'neutral'}>{STATUS_LABEL[status]}</Badge>}
+      <OffSchedule item={item} period={period} />
     </div>
   );
 }

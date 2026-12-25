@@ -25,12 +25,12 @@ export function sourceLabel(boot: Bootstrap | null, source: Source): string {
   return boot?.sources.find(s => s.source === source)?.label || SOURCE_LABEL[source];
 }
 
+export const PROVINCE_SHORT: Record<string, string> = {서울특별시:'서울',부산광역시:'부산',대구광역시:'대구',인천광역시:'인천',대전광역시:'대전',울산광역시:'울산',전남광주통합특별시:'전남광주',경기도:'경기',강원특별자치도:'강원',충청북도:'충북',충청남도:'충남',전북특별자치도:'전북',경상북도:'경북',경상남도:'경남',제주특별자치도:'제주'};
 export function cityName(boot: Bootstrap | null, id: string): string {
   const city=boot?.cities.find(c=>c.id===id);
   if(!city) return id;
   if(!boot!.cities.some(c=>c.id!==id&&c.name===city.name)) return city.name;
-  const province:Record<string,string>={서울특별시:'서울',부산광역시:'부산',대구광역시:'대구',인천광역시:'인천',대전광역시:'대전',울산광역시:'울산',전남광주통합특별시:'전남광주',경기도:'경기',강원특별자치도:'강원',충청북도:'충북',충청남도:'충남',전북특별자치도:'전북',경상북도:'경북',경상남도:'경남',제주특별자치도:'제주'};
-  return `${province[city.sido]||city.sido} ${city.name}`;
+  return `${PROVINCE_SHORT[city.sido]||city.sido} ${city.name}`;
 }
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -52,11 +52,19 @@ export const addYears = (value: string, n: number) => shift(value, n, 0);
 export const addMonths = (value: string, n: number) => shift(value, 0, n);
 export const addDays = (value: string, n: number) => shift(value, 0, 0, n);
 
+/** The coming Saturday and Sunday. On a Sunday the Saturday is already over, so only today is left. */
+function weekend(today: string) {
+  const day = new Date(`${today}T00:00:00Z`).getUTCDay();
+  return { from: day === 0 ? today : addDays(today, 6 - day), to: day === 0 ? today : addDays(today, 7 - day) };
+}
+
 export interface PeriodPreset { id: string; label: string; hint: string; range: (today: string) => { from: string; to: string } }
 export const PERIOD_PRESETS: PeriodPreset[] = [
   { id: 'default', label: '전체 공연', hint: '이번 달 ~ 향후 3개월', range: t => ({ from: `${t.slice(0, 7)}-01`, to: addMonths(t, 3) }) },
   { id: 'past', label: '과거 사례', hint: '최근 1년', range: t => ({ from: addYears(t, -1), to: t }) },
   { id: 'upcoming', label: '예정 공연', hint: '오늘 ~ 향후 3개월', range: t => ({ from: t, to: addMonths(t, 3) }) },
+  { id: 'weekend', label: '이번 주말', hint: '토요일 ~ 일요일', range: weekend },
+  { id: 'next-month', label: '다음 달', hint: '1일 ~ 말일', range: t => { const from = `${addMonths(t, 1).slice(0, 7)}-01`; return { from, to: addDays(addMonths(from, 1), -1) }; } },
 ];
 export const defaultPeriod = (today: string) => PERIOD_PRESETS[0].range(today);
 

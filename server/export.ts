@@ -1,8 +1,8 @@
 import type { Store } from './store.js';
-import type { SearchFilters, Source } from '../shared/types.js';
+import type { City, SearchFilters, Source } from '../shared/types.js';
 import type { Row, Worksheet } from 'exceljs';
-import { scheduleText } from '../shared/schedule.js';
-import { koreaTime, today } from './dates.js';
+import { OFF_SCHEDULE, offSchedule, scheduleText } from '../shared/schedule.js';
+import { isDate, koreaTime, today } from './dates.js';
 import { writeWorkbookBuffer } from './export-stream.js';
 
 const sourceName={kopis:'KOPIS',culture:'문화포털'};
@@ -47,6 +47,22 @@ function sourceLink(url:string,rows:number) {
   return rows<=65_000&&url.length<=2_000&&/^https?:\/\//i.test(url)&&URL.canParse(url)?{text:url,hyperlink:new URL(url).href}:url;
 }
 
+/** A real date, so that a sheet can group by month and calculate. Anything else stays as the published text. */
+const calendarDay=(value:string)=>isDate(value)?new Date(`${value}T00:00:00Z`):value;
+
+const GENRES=['연극','뮤지컬','음악','국악','무용','복합공연','기타'] as const, PRICES=['free','paid','unknown'] as const;
+/** The table a report needs. Counts are numbers, and a performance listed by both sources is counted once. */
+function countByRegion(items:{cityId:string;genre:string;priceType:string;repeated:boolean;off:boolean}[],asked:string[],cities:City[]):(string|number)[][] {
+  const groups=new Map<string,typeof items>(asked.map(id=>[id,[]]));
+  for(const item of items){const group=groups.get(item.cityId);if(group)group.push(item);else groups.set(item.cityId,[item]);}
+  const counts=(rows:typeof items)=>{const once=rows.filter(row=>!row.repeated);return [rows.length,once.length,...GENRES.map(genre=>once.filter(row=>row.genre===genre).length),
+    ...PRICES.map(price=>once.filter(row=>row.priceType===price).length),once.filter(row=>row.off).length];};
+  return [['지역','시·도','목록 행 수','출처 간 중복을 뺀 건수',...GENRES.map(genre=>genre==='기타'?'기타·장르 미상':genre),...PRICES.map(price=>price==='unknown'?'요금 미상':priceName[price]),OFF_SCHEDULE],
+    ...cities.filter(city=>groups.has(city.id)).map(city=>[`${city.sido} ${city.sigungu}`,city.sido,...counts(groups.get(city.id)!)]),
+    ['합계','',...counts(items)],[],
+    ["장르·요금 건수는 '출처 간 중복을 뺀 건수'를 나눈 것입니다. 두 출처의 공연장 이름이 달라 '확인 필요'로 적힌 행은 빼지 않았습니다. 0건은 그 지역에 공연이 없다는 뜻이 아닙니다."]];
+}
+
 /** Names the file after what was asked for, so that several downloads of one day can be told apart. */
 export function exportFileName(store:Store,filters:SearchFilters,selected?:number,dataAt?:string):string {
   const regions=[...new Set(filters.cities?.split(',').filter(Boolean)??[])], first=store.cities().find(city=>city.id===regions[0]);
@@ -78,6 +94,8 @@ export async function exportWorkbook(store: Store, filters: SearchFilters, ids?:
   const twin=markTwins(items,p=>`${regionName(p.cityId)} ${p.address} ${p.venue}`);
   const repeated=twin.filter((mark,i)=>mark==='same'&&items[i].source==='culture').length, unsure=twin.filter((mark,i)=>mark==='venue'&&items[i].source==='culture').length;
   const twinText=(source:Source,mark:TwinMark)=>mark?`${mark==='venue'?'확인 필요: ':''}${sourceName[source==='kopis'?'culture':'kopis']}에도 있음${mark==='venue'?'(공연장 이름 다름)':''}`:'';
+  const off=items.map(p=>offSchedule(p,filters.from,filters.to));
+  const regionTable=countByRegion(items.map((p,i)=>({cityId:p.cityId,genre:p.genre,priceType:p.priceType,repeated:p.source==='culture'&&twin[i]==='same',off:off[i]})),ids?[]:regions,store.cities());
   // A published file is one collection. Its period is stated, because an empty month may simply be uncollected.
   const complete=options.dataAt?runs.filter(run=>run.state==='complete'):[];
   const collected=complete.length?{from:complete.map(run=>run.from).sort()[0],to:complete.map(run=>run.to).sort().at(-1)!}:undefined;
@@ -90,22 +108,22 @@ export async function exportWorkbook(store: Store, filters: SearchFilters, ids?:
   // Commit each formatted row so the workbook does not retain every cell object.
   // Data/evidence above remain the same synchronous snapshot as the document writer.
   // The writer recognises a style by its object, so one object per style is much faster than one per cell.
-  const text={alignment:{vertical:'top',wrapText:true}} as const, link={...text,font:{color:{argb:'FF0563C1'},underline:true}} as const;
+  const text={alignment:{vertical:'top',wrapText:true}} as const, link={...text,font:{color:{argb:'FF0563C1'},underline:true}} as const, dateStyle={...text,numFmt:'yyyy-mm-dd'} as const;
   const addRow=(sheet:Worksheet,values:unknown[])=>{
     const row:Row=sheet.addRow(values);
     if(row.number===1){
       row.font={bold:true,color:{argb:'FFFFFFFF'}};
       row.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF164C43'}};
       row.eachCell(cell=>{cell.alignment=text.alignment;});
-    }else row.eachCell(cell=>{cell.style=cell.hyperlink?link:text;});
+    }else row.eachCell(cell=>{cell.style=cell.hyperlink?link:cell.value instanceof Date?dateStyle:text;});
     row.commit();
   };
   const sheet=workbook.addWorksheet('공연 목록',{views:[{state:'frozen',ySplit:1}]});
-  const headers=['도시','공연명','시작일','종료일','장르','공연장','관람료 원문','요금 구분','관람 연령','공연 시간','출연진','제작','주최','전화(공연장·문의처)','출처','원문 링크','상세 상태','갱신 시각(한국 시간)',...(includeNotes?['기획 메모']:[]),`진행 상태(${day} 기준)`,'출처 간 중복(추정)','공연 요일·시각'];
-  sheet.columns=headers.map((_,i)=>({width:i===1?42:i===15||(includeNotes&&i===18)?55:i===headers.length-1?40:18}));
-  sheet.autoFilter={from:'A1',to:includeNotes?'V1':'U1'};
+  const headers=['도시','공연명','시작일','종료일','장르','공연장','관람료 원문','요금 구분','관람 연령','공연 시간','출연진','제작','주최','전화(공연장·문의처)','출처','원문 링크','상세 상태','갱신 시각(한국 시간)',...(includeNotes?['기획 메모']:[]),`진행 상태(${day} 기준)`,'출처 간 중복(추정)','공연 요일·시각','조회 기간 공연 요일(KOPIS만)'];
+  sheet.columns=headers.map((_,i)=>({width:i===1?42:i===15||(includeNotes&&i===18)?55:i===headers.length-2?40:i===headers.length-1?28:18}));
+  sheet.autoFilter={from:'A1',to:includeNotes?'W1':'V1'};
   addRow(sheet,headers);
-  for(const [i,p] of items.entries()) addRow(sheet,[regionName(p.cityId),p.title,p.startDate,p.endDate,p.genre,p.venue,p.price||'정보 미상',priceName[p.priceType]??priceName.unknown,p.age||'정보 미상',p.runtime||'정보 미상',p.cast,p.producer,p.organizer,p.contact,sourceName[p.source],sourceLink(p.sourceUrl,items.length),p.unlisted?'최근 수집에 없음':p.detailState==='complete'?'수집 완료':p.detailState==='failed'?'수집 실패':'상세 미수집',koreaTime(p.updatedAt),...(includeNotes?[p.note]:[]),progress(p),twinText(p.source,twin[i]),scheduleText(p.schedule)||'정보 미상']);
+  for(const [i,p] of items.entries()) addRow(sheet,[regionName(p.cityId),p.title,calendarDay(p.startDate),calendarDay(p.endDate),p.genre,p.venue,p.price||'정보 미상',priceName[p.priceType]??priceName.unknown,p.age||'정보 미상',p.runtime||'정보 미상',p.cast,p.producer,p.organizer,p.contact,sourceName[p.source],sourceLink(p.sourceUrl,items.length),p.unlisted?'최근 수집에 없음':p.detailState==='complete'?'수집 완료':p.detailState==='failed'?'수집 실패':'상세 미수집',koreaTime(p.updatedAt),...(includeNotes?[p.note]:[]),progress(p),twinText(p.source,twin[i]),scheduleText(p.schedule)||'정보 미상',off[i]?OFF_SCHEDULE:'']);
   sheet.commit();
   const evidence=workbook.addWorksheet('조회 근거');
   evidence.columns=Array.from({length:11},(_,i)=>({width:i===1?65:24}));
@@ -127,5 +145,9 @@ export async function exportWorkbook(store: Store, filters: SearchFilters, ids?:
       .map(r=>[sourceName[r.source],regionName(r.cityId),r.from,r.to,runName[r.state],...(r.tasksTotal?[String(r.tasksDone),String(r.tasksTotal)]:['기록 없음','기록 없음']),String(r.excluded),String(r.review),koreaTime(r.updatedAt),r.error]),
   ]) addRow(evidence,values);
   evidence.commit();
+  const summary=workbook.addWorksheet('지역별 건수',{views:[{state:'frozen',xSplit:1,ySplit:1}]});
+  summary.columns=Array.from({length:regionTable[0].length},(_,i)=>({width:i===0?30:i===3?20:14}));
+  for(const values of regionTable) addRow(summary,values);
+  summary.commit();
   });
 }

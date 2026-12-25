@@ -292,7 +292,7 @@ test('the workbook marks a performance listed by both sources and keeps both row
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()) as any);
   const list = workbook.getWorksheet('공연 목록')!, marks: Record<string, unknown> = {};
-  for (let line = 2; line <= list.rowCount; line++) marks[`${list.getCell(`O${line}`).value} ${list.getCell(`B${line}`).value} ${list.getCell(`C${line}`).value}`] = list.getCell(`T${line}`).value || '';
+  for (let line = 2; line <= list.rowCount; line++) marks[`${list.getCell(`O${line}`).value} ${list.getCell(`B${line}`).value} ${(list.getCell(`C${line}`).value as Date).toISOString().slice(0, 10)}`] = list.getCell(`T${line}`).value || '';
   assert.deepEqual(marks, {
     'KOPIS TEST 더 레시피 [안동] 2020-01-01': '문화포털에도 있음', '문화포털 [안동] TEST 더 레시피 2020-01-01': 'KOPIS에도 있음',
     '문화포털 [안동] TEST 더 레시피 2020-01-02': '', 'KOPIS TEST 단독 공연 2020-01-01': '',

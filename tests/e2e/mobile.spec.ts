@@ -86,3 +86,27 @@ test('mobile cards, region selector, detail, table and map fit a 375px viewport'
   await page.getByRole('searchbox', { name: '공연명·공연장 검색' }).fill('');
   await expectTotal(page, 2);
 });
+
+test('words for a region and a genre become conditions with one touch, and the weekend needs no date entry', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await openPublished(page);
+  const search = page.getByRole('searchbox', { name: '공연명·공연장 검색' });
+  await search.fill('여수 연극');
+  await expectTotal(page, 0);
+  await search.fill('안동 연극');
+  const offer = page.getByRole('button', { name: '경상북도 안동시 · 연극 찾기', exact: true });
+  await expect(offer).toBeVisible();
+  expect((await offer.boundingBox())!.height, 'touch target height').toBeGreaterThanOrEqual(44);
+  await expectNoHorizontalOverflow(page);
+  await offer.click();
+  await expectTotal(page, 1);
+  await expect(page.locator('.performance-card')).toContainText('TEST 안동 유료 연극');
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.word-hints')).toHaveCount(0);
+  await page.getByRole('button', { name: /상세 조건/ }).click();
+  // 2026-10-18 is a Sunday, so the weekend is that day alone.
+  await page.getByRole('button', { name: /^이번 주말/ }).click();
+  await expect(page.getByLabel('빠른 조회 시작일', { exact: true })).toHaveValue('2026-10-18');
+  await expect(page.getByLabel('빠른 조회 종료일', { exact: true })).toHaveValue('2026-10-18');
+  await expectTotal(page, 1);
+});
