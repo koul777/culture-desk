@@ -426,7 +426,7 @@ test('export: two sheets preserve literal formula-looking strings, Korean, URL, 
     row.eachCell(cell => { assert.notEqual(cell.type, ExcelJS.ValueType.Formula); assert.equal(cell.formula, undefined); });
     if (index > 1) {
       assert.equal(row.getCell(7).value, '정보 미상'); assert.equal(row.getCell(8).value, '정보 미상');
-      assert.equal(row.getCell(16).value, 'https://example.invalid/TEST-performance');
+      assert.deepEqual([row.getCell(16).text, row.getCell(16).hyperlink], Array(2).fill('https://example.invalid/TEST-performance'));
       assert.match(String(row.getCell(19).value), /^=TEST 메모 \d\n한글$/);
     }
   });
@@ -527,4 +527,20 @@ test('HTTP: search, bookmark and selected Excel export agree on persisted record
   const sheet = workbook.getWorksheet('공연 목록')!;
   assert.equal(sheet.rowCount, 2); assert.equal(sheet.getCell('B2').value, search.json().items[0].title);
   assert.equal(sheet.getCell('S2').value, '=TEST literal note'); assert.equal(sheet.getCell('S2').formula, undefined);
+});
+
+test('asking again for a failed detail reads as pending until the new request answers', async t => {
+  let answer: 'fail' | 'ok' = 'fail';
+  const { store, worker } = await workerFixture(t, { kopis: provider({
+    async detail(item) { if (answer === 'fail') throw new Error('TEST detail refused'); return { ...item, detailState: 'complete' }; },
+  }) });
+  const id = store.upsert(performance('retry-detail', { detailState: 'failed' }));
+  assert.equal(worker.enqueueDetail('kopis', 'TEST-retry-detail'), 1);
+  assert.equal(store.item(id)!.detailState, 'pending', 'an open window must not read the earlier failure as the new answer');
+  assert.equal(worker.enqueueDetail('kopis', 'TEST-retry-detail'), 0, 'one request at a time');
+  answer = 'ok';
+  await worker.tick();
+  assert.equal(store.item(id)!.detailState, 'complete');
+  store.reopenDetail('kopis', 'TEST-retry-detail');
+  assert.equal(store.item(id)!.detailState, 'complete', 'a collected detail is never reopened');
 });

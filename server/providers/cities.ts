@@ -80,3 +80,14 @@ export const NATIONAL_CITIES: City[] = NATIONAL_REGION_CATALOG.map(city => {
   const existing = DEFAULT_CITIES.find(seed => seed.kopisSigungu === city.kopisSigungu);
   return existing ? { ...city, ...existing, aliases: [...new Set([...city.aliases, ...existing.aliases])] } : city;
 });
+
+const provinces = new Map(NATIONAL_CITIES.map(city => [city.id, city.sido]));
+const municipalities = new Map(NATIONAL_CITIES.map(city => [`${city.sido} ${city.sigungu}`, city.id]));
+/**
+ * The region named at the start of a venue address, when that is another municipality of the same province.
+ * KOPIS returns some halls for the wrong district: 롯데백화점 영등포점, 서울특별시 영등포구, is listed under 중구.
+ */
+export function regionFromAddress(cityId: string, address: string): string {
+  const [sido, sigungu] = address.trim().split(/\s+/, 2);
+  return provinces.get(cityId) === sido ? municipalities.get(`${sido} ${sigungu}`) ?? cityId : cityId;
+}

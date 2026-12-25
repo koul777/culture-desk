@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import type { APIResponse, Route } from '@playwright/test';
+import { test as localTest, type APIResponse, type Route } from '@playwright/test';
 import { test, expect, openPublished, expectTotal, selectAndong } from './helpers.js';
 
 async function fulfillCancelledResponse(route: Route, response: APIResponse, unexpected: string[]) {
@@ -37,6 +37,7 @@ test('published search, cards, table, map, detail and export share the same regi
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '엑셀 내보내기', exact: true }).click();
   const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^공연목록_.+~.+ 수집\.xlsx$/);
   const workbookPath = testInfo.outputPath('regional-results.xlsx');
   await download.saveAs(workbookPath);
   const workbook = new ExcelJS.Workbook();
@@ -221,6 +222,30 @@ test('map exit cancels its request and reentry works when external tiles fail', 
   await expect(page.getByRole('dialog', { name: 'TEST 여수 정기 공연 36' })).toBeVisible();
 });
 
+test('returning to the map with the same conditions keeps the loaded map and new conditions load a new one', async ({ page }) => {
+  await openPublished(page);
+  const requests: string[] = [];
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/map') requests.push(request.url()); });
+  const open = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await open('지도 + 목록');
+  await expect(page.locator('.map-scope-note')).toContainText('검색 결과 36건');
+  await expect(page.locator('.venue-map-marker')).not.toHaveCount(0);
+  const markers = await page.locator('.venue-map-marker').count();
+  for (const view of ['표', '카드']) {
+    await open(view);
+    await expect(page.locator('.map-scope-note')).toHaveCount(0);
+    await open('지도 + 목록');
+    await expect(page.locator('.map-scope-note')).toContainText('검색 결과 36건');
+    await expect(page.locator('.venue-map-marker')).toHaveCount(markers);
+  }
+  expect(requests).toHaveLength(1);
+  await open('표');
+  await selectAndong(page);
+  await open('지도 + 목록');
+  await expect(page.locator('.map-scope-note')).toContainText('검색 결과 2건');
+  expect(requests).toHaveLength(2);
+});
+
 test('region dialog supports keyboard dismissal and restores focus', async ({ page }) => {
   await openPublished(page);
   const trigger = page.getByRole('button', { name: /^지역 선택/ }).first();
@@ -362,4 +387,32 @@ test('a newer publication with unchanged counts refreshes both list and map once
   } finally {
     await testInfo.attach('publication-refresh.json', { body: JSON.stringify({ originalSnapshotAt, nextSnapshotAt, originalCounts, newCounts, reads }, null, 2), contentType: 'application/json' });
   }
+});
+
+// Not the guarded published test: a local desk may post a request.
+localTest('a slow answer about a requested detail neither piles up requests nor undoes a later answer', async ({ page }) => {
+  // The published build with a local desk's bootstrap: only a local desk can request one detail.
+  await page.clock.install();
+  await page.route('**/api/bootstrap', async route => {
+    const response = await route.fetch(), { published: _published, ...body } = await response.json();
+    await route.fulfill({ response, json: body });
+  });
+  let asked = false, reads = 0, release = () => {};
+  await page.route(/\/api\/performances\/\d+\/detail$/, route => { asked = true; return route.fulfill({ json: { queued: 1 } }); });
+  await page.route(/\/api\/performances\/\d+$/, async route => {
+    const response = await route.fetch(), body = await response.json(), read = asked ? ++reads : 0;
+    if (read === 1) await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({ response, json: { ...body, detailState: read > 1 ? 'complete' : 'pending' } });
+  });
+  await page.goto('/');
+  await page.locator('.performance-card h3 button').first().click();
+  const detail = page.getByRole('dialog');
+  await detail.getByRole('button', { name: '상세 정보 가져오기', exact: true }).click();
+  await page.clock.runFor(3_000); await expect.poll(() => reads).toBe(1);
+  await page.clock.runFor(6_000); await page.waitForTimeout(300);
+  expect(reads, 'the next question waits for the answer').toBe(1);
+  release(); await page.waitForTimeout(300);
+  await page.clock.runFor(3_000); await expect.poll(() => reads).toBe(2);
+  await expect(detail.getByText('상세 보충 진행 중')).toHaveCount(0);
+  await expect(detail.getByText('상세 미수집')).toHaveCount(0);
 });

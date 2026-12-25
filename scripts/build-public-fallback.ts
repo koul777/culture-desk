@@ -7,6 +7,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import type { Performance, Source } from '../shared/types.js';
 import { cleanVenueInfo, venueInfoFromSource } from '../server/venue-info.js';
 import type { PublishedCoverage, PublishedRefresh } from '../server/cloud/readonly-fallback.js';
+import { ROW_AGE } from '../server/store.js';
 import { NATIONAL_CITIES } from '../server/providers/cities.js';
 
 export type PublicFallbackPerformance = Omit<Performance, 'bookmarked' | 'note'>;
@@ -101,7 +102,7 @@ function project(row: Record<string, unknown>, raw: unknown): PublicFallbackPerf
     if (!['venue', 'city'].includes(String(source.locationPrecision))) invalid(id, 'locationPrecision');
     selected.locationPrecision = String(source.locationPrecision);
   }
-  const item = { ...selected, id, updatedAt: iso(row.updated_at, id, 'updatedAt'), classification: 'performance' } as PublicFallbackPerformance;
+  const item = { ...selected, id, updatedAt: iso(row.detail_at ?? row.updated_at, id, 'updatedAt'), classification: 'performance', ...(row.unlisted ? { unlisted: true } : {}) } as PublicFallbackPerformance;
   // Only whitelisted public facility facts leave the provider payload.
   // Rows seeded from an earlier snapshot have no payload yet and keep their published facts.
   const venueInfo = venueInfoFromSource(raw, item.venue) ?? cleanVenueInfo(source.venueInfo, item.venue);
@@ -146,8 +147,8 @@ export function buildPublicFallback(options: { input?: string; output?: string; 
     // Provider payloads are read one row at a time only to derive venue facts.
     // Bookmarks and notes are never read; collection runs only yield coverage pairs.
     const rawOf = db.prepare('SELECT raw FROM performance_sources WHERE performance_id=?');
-    performances = db.prepare(`SELECT id,source,source_id,city_id,start_date,end_date,detail_state,data,updated_at
-      FROM performances WHERE classification='performance' ORDER BY id`).all().map(row => project(row, parsedRaw(rawOf.get(Number(row.id))?.raw)));
+    performances = db.prepare(`SELECT p.id,p.source,p.source_id,p.city_id,p.start_date,p.end_date,p.detail_state,p.data,p.updated_at,${ROW_AGE}
+      FROM performances p WHERE p.classification='performance' ORDER BY p.id`).all().map(row => project(row, parsedRaw(rawOf.get(Number(row.id))?.raw)));
     if (!performances.length) throw new Error('The backup contains no public performances.');
     if (new Set(performances.map(item => item.id)).size !== performances.length) throw new Error('Duplicate public IDs.');
     const { from, to } = options.refresh ?? {};

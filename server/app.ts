@@ -8,13 +8,14 @@ import { Store } from './store.js';
 import { Worker } from './worker.js';
 import { NATIONAL_CITIES } from './providers/cities.js';
 import { isDate, today } from './dates.js';
-import { exportWorkbook } from './export.js';
+import { exportFileName, exportWorkbook } from './export.js';
 import { VenueBuildingService } from './venue-buildings.js';
 import { handleVWorldRequest, isVWorldRoute } from './vworld.js';
 import { buildMapResult } from './map-response.js';
 import type { SearchPerformanceTrace } from './search-performance.js';
 import type { City, Performance, Provider, SearchFilters, Source, SyncRequest } from '../shared/types.js';
 
+const GENRES: string[] = ['연극','뮤지컬','음악','국악','무용','복합공연','기타'];
 const venueBuildings = new VenueBuildingService();
 
 function bad(message: string, statusCode=400): never { throw Object.assign(new Error(message),{statusCode}); }
@@ -43,6 +44,11 @@ export async function createApp(config: Config, options: { store?:Store; provide
   const visibleItem=(item: Performance): Performance=>options.searchOnly?{...item,note:'',bookmarked:false}:item;
   const searchFilters=(value: unknown): SearchFilters=>{
     const filters=filtersFrom(value);
+    // An unknown code would otherwise look like "0 performances in this region".
+    if(filters.genre&&!GENRES.includes(filters.genre))bad(`장르를 확인하세요. 사용할 수 있는 값: ${GENRES.join(', ')}`);
+    if(filters.cities){
+      if(!store.hasCities(filters.cities.split(',').filter(Boolean)))bad('등록되지 않은 지역이 있습니다. 지역을 다시 선택하세요.');
+    }
     if(options.searchOnly&&filters.bookmarked)bad('지원하지 않는 조회 조건입니다.');
     return filters;
   };
@@ -121,10 +127,14 @@ export async function createApp(config: Config, options: { store?:Store; provide
   app.post<{Params:{id:string}}>('/api/sync/:id/pause',async request=>{store.setRunState(validId(request.params.id),'paused');return{ok:true};});
   app.post<{Params:{id:string}}>('/api/sync/:id/resume',async request=>{store.setRunState(validId(request.params.id),'queued');return{ok:true};});
   app.get('/api/export.xlsx',async(request,reply)=>{
-    const filters=searchFilters(request.query); const idsText=(request.query as Record<string,string>).ids;
+    const filters=searchFilters(request.query); const idsText=(request.query as Record<string,unknown>).ids;
+    if(idsText!==undefined&&typeof idsText!=='string') bad('내려받을 항목을 다시 선택하세요.');
     const ids=idsText?idsText.split(',').map(validId):undefined;
-    const data=await exportWorkbook(store,filters,ids,{includeNotes:!options.searchOnly});
-    return reply.header('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition',`attachment; filename="culture-desk-${today()}.xlsx"`).send(data);
+    const data=await exportWorkbook(store,filters,ids,{includeNotes:!options.searchOnly,dataAt:options.readonlySnapshotAt,
+      // Set by the cloud handler while the database cannot be reached.
+      outage:!!options.readonlySnapshotAt&&request.headers['x-culture-outage']==='1'});
+    const name=encodeURIComponent(exportFileName(store,filters,ids?.length,options.readonlySnapshotAt)).replace(/['()*]/g,c=>`%${c.charCodeAt(0).toString(16)}`);
+    return reply.header('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition',`attachment; filename="culture-desk-${today()}.xlsx"; filename*=UTF-8''${name}`).send(data);
   });
   app.post('/api/cities',async request=>{
     const b=object(request.body);

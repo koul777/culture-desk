@@ -3,8 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import type { Performance, PublicRefreshStatus } from '../../shared/types.js';
 import { Store } from '../store.js';
-import { NATIONAL_CITIES } from '../providers/cities.js';
+import { NATIONAL_CITIES, regionFromAddress } from '../providers/cities.js';
 import { cleanVenueInfo } from '../venue-info.js';
+import { decodeCodes } from '../providers/text.js';
 
 /** Scheduled refresh state recorded when the snapshot was published. */
 export type PublishedRefresh=Omit<PublicRefreshStatus,'schedule'>;
@@ -39,6 +40,7 @@ export function isReadonlyFallbackRoute(method:string,route:string):boolean {
   return ['GET','HEAD'].includes(method)&&(['/api/bootstrap','/api/performances','/api/map','/api/export.xlsx','/api/venues/building'].includes(route)||/^\/api\/performances\/[1-9]\d*$/.test(route));
 }
 function validDate(value:unknown):value is string {return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(value)&&Number.isFinite(Date.parse(value));}
+const CODED_FIELDS=['title','venue','address','price','runtime','age','cast','producer','organizer','contact','schedule','description'];
 const PUBLIC_FIELDS=['source','sourceId','title','cityId','startDate','endDate','genre','sourceGenre','venue','address','poster','sourceUrl',
   'latitude','longitude','locationPrecision','price','priceType','age','runtime','cast','producer','organizer','contact','schedule','description','status','detailState','classification','reviewReason'] as const;
 const isDay=(value:unknown):value is string=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -69,15 +71,21 @@ export function insertPublicSnapshot(store:Store,snapshot:PublicReadonlySnapshot
         typeof item.cityId!=='string'||typeof item.title!=='string'||item.classification!=='performance'||!validDate(item.updatedAt)||
         !['pending','complete','failed'].includes(item.detailState)||!isDay(item.startDate)||!isDay(item.endDate))throw new Error('Invalid public performance');
       const safe:Record<string,unknown>=Object.fromEntries(PUBLIC_FIELDS.filter(field=>item[field]!==undefined).map(field=>[field,item[field]]));
+      // Rows collected before the provider parser decoded these codes still carry them.
+      // Only codes are decoded: titles such as "연극 <햄릿>" keep their angle brackets.
+      for(const field of CODED_FIELDS){const value=safe[field];if(typeof value==='string')safe[field]=decodeCodes(value);}
+      if(item.unlisted===true)safe.unlisted=true;
       const venueInfo=cleanVenueInfo(item.venueInfo,typeof item.venue==='string'?item.venue:'');if(venueInfo)safe.venueInfo=venueInfo;
-      insert.run(item.id,item.source,item.sourceId,item.cityId,item.startDate,item.endDate,'performance',item.detailState,JSON.stringify(safe),item.updatedAt);
+      const cityId=safe.cityId=regionFromAddress(item.cityId,typeof item.address==='string'?item.address:'');
+      insert.run(item.id,item.source,item.sourceId,cityId,item.startDate,item.endDate,'performance',item.detailState,JSON.stringify(safe),item.updatedAt);
     }
     // Only audited, complete region/source coverage is recorded, so searches do not report a false gap.
+    // Rows that a later collection did not list are already marked from the real run times, which are not published.
     const run=store.db.prepare("INSERT INTO sync_runs(source,city_id,from_date,to_date,state,created_at,updated_at,detail_only) VALUES(?,?,?,?,'complete',?,?,0)");
     for(const pair of coverage?.pairs??[]){
       const [source,city]=String(pair).split(':');
       if(!['kopis','culture'].includes(source)||!cities.has(city))throw new Error('Invalid public snapshot coverage');
-      run.run(source,city,coverage!.from,coverage!.to,snapshot.snapshotAt,snapshot.snapshotAt);
+      run.run(source,city,coverage!.from,coverage!.to,new Date(0).toISOString(),snapshot.snapshotAt);
     }
   });
 }
@@ -110,12 +118,4 @@ export function loadReadonlyFallback(options:ReadonlyFallbackOptions={}):Promise
 export function unavailableRefresh(enabled:boolean):PublicRefreshStatus&{enabled:boolean} {
   return {enabled,status:'unavailable',day:null,from:null,to:null,lastSuccessAt:null,updatedAt:null,counts:null,error:'저장소 연결 제한으로 자동 갱신 상태를 확인할 수 없습니다.',
     schedule:{timezone:'Asia/Seoul',primary:'04:17',retries:['06:47','12:47','20:47']}};
-}
-export async function annotateReadonlyExport(bytes:Buffer,metadata:FallbackMetadata):Promise<Buffer> {
-  const { default: ExcelJS } = await import('exceljs');
-  const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(bytes as any);
-  const evidence=workbook.getWorksheet('조회 근거')||workbook.addWorksheet('조회 근거');
-  evidence.addRow(['임시 조회 자료','저장소 연결 제한으로 제공하는 공개 스냅샷입니다. 현재 수집·갱신 완료를 의미하지 않습니다.']);
-  evidence.addRow(['스냅샷 기준 시각',metadata.snapshotAt]);
-  return Buffer.from(await workbook.xlsx.writeBuffer());
 }

@@ -2,8 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { City, MapPerformance, PerformanceInput, Performance, SearchFilters, SearchResult, Source, SyncRun, SyncState } from '../shared/types.js';
-import { today, dateChunks } from './dates.js';
+import { addDays, today, dateChunks } from './dates.js';
 import { cleanVenueInfo, venueInfoFromSource } from './venue-info.js';
+import { regionFromAddress } from './providers/cities.js';
 import type { SearchPerformanceTrace } from './search-performance.js';
 import { MAP_ROW_COLUMNS, mapQueryRow } from './map-query.js';
 import { MAP_CTE_MIN_ROWS, MAP_QUERY_ROWS } from './map-limits.js';
@@ -14,6 +15,25 @@ export interface Task {
   state: string; attempts: number; available_at: string; error: string;
 }
 type Row = Record<string, any>;
+// Rows that miss one word are not checked for the next, so a pasted title plus a venue stays cheap.
+const MAX_KEYWORDS = 50;
+/** Every word must appear in the title or venue, ignoring spaces: "예술의 전당" and "예술의전당" are the same hall. */
+function keywordTerms(q: string): string[] {
+  return [...new Set(q.normalize('NFC').split(/\s+/).filter(Boolean))].slice(0, MAX_KEYWORDS);
+}
+/** "8세" must not match "18세": a leading number is compared as a whole number. */
+function agePattern(age: string): { sql: string; value: string } {
+  const text = age.replace(/\s+/g, '');
+  const stored = "replace(json_extract(p.data,'$.age'),' ','')";
+  if (!/^\d/.test(text)) return { sql: `instr(${stored},?)>0`, value: text };
+  const literal = text.replace(/[[*?]/g, '[$&]');
+  return { sql: `(' '||${stored}||' ') GLOB ?`, value: `*[^0-9]${literal}${/\d$/.test(text) ? '[^0-9]' : ''}*` };
+}
+/** A list refresh keeps the earlier detail, so a row is as old as its detail. `unlisted`: a later complete collection did not find it.
+ *  A row listed under another region than its address (`listedIn`) is never marked: the runs of its own region do not list it. */
+export const ROW_AGE = `(SELECT min(s.updated_at,p.updated_at) FROM performance_sources s WHERE s.performance_id=p.id AND p.detail_state='complete') AS detail_at,
+  EXISTS(SELECT 1 FROM sync_runs r WHERE r.detail_only=0 AND r.state='complete' AND r.city_id=p.city_id AND r.source=p.source
+    AND r.from_date<=p.end_date AND r.to_date>=p.start_date AND r.created_at>p.updated_at) AND json_extract(p.data,'$.listedIn') IS NULL AS unlisted`;
 const timestamp = () => new Date().toISOString();
 export class Store {
   db: DatabaseSync;
@@ -80,10 +100,14 @@ export class Store {
       return { ...city, latitude: city.latitude ?? seed?.latitude, longitude: city.longitude ?? seed?.longitude };
     });
   }
+  hasCities(ids: string[]): boolean {
+    const unique = [...new Set(ids)];
+    return !unique.length || Number((this.db.prepare(`SELECT count(*) AS n FROM cities WHERE id IN (${unique.map(() => '?').join(',')})`).get(...unique) as Row).n) === unique.length;
+  }
   addCity(city: City) { this.db.prepare('INSERT INTO cities VALUES(?,?)').run(city.id, JSON.stringify(city)); return city; }
   transaction<T>(fn: () => T): T { this.db.exec('BEGIN IMMEDIATE'); try { const v = fn(); this.db.exec('COMMIT'); return v; } catch (e) { this.db.exec('ROLLBACK'); throw e; } }
   upsert(input: PerformanceInput, runId?: number): number {
-    const previous = this.db.prepare('SELECT id,data FROM performances WHERE source=? AND source_id=?').get(input.source, input.sourceId) as Row | undefined;
+    const previous = this.db.prepare('SELECT id,data,updated_at FROM performances WHERE source=? AND source_id=?').get(input.source, input.sourceId) as Row | undefined;
     // A new list refresh must not erase already hydrated detail fields or user notes.
     let value = input, keepRaw = false;
     if (previous && input.detailState === 'pending') {
@@ -99,14 +123,17 @@ export class Store {
         }
       }
     }
-    const { raw, ...safe } = value;
+    const listedIn = value.cityId, cityId = regionFromAddress(listedIn, value.address);
+    value = { ...value, cityId, ...(cityId === listedIn ? {} : { listedIn }) };
+    // A row that comes in again is listed, whatever the published file it was restored from said.
+    const { raw, unlisted: _unlisted, ...safe } = value as PerformanceInput & { unlisted?: true };
     const now = timestamp();
     this.db.prepare(`INSERT INTO performances(source,source_id,city_id,start_date,end_date,classification,detail_state,data,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,source_id) DO UPDATE SET city_id=excluded.city_id,start_date=excluded.start_date,
       end_date=excluded.end_date,classification=excluded.classification,detail_state=excluded.detail_state,data=excluded.data,updated_at=excluded.updated_at`)
       .run(value.source, value.sourceId, value.cityId, value.startDate, value.endDate, value.classification, value.detailState, JSON.stringify(safe), now);
     const id = Number((this.db.prepare('SELECT id FROM performances WHERE source=? AND source_id=?').get(value.source, value.sourceId) as Row).id);
-    this.db.prepare(`INSERT INTO performance_sources VALUES(?,?,?) ON CONFLICT(performance_id) DO ${keepRaw ? 'NOTHING' : 'UPDATE SET raw=excluded.raw,updated_at=excluded.updated_at'}`).run(id, JSON.stringify(raw ?? null), now);
+    this.db.prepare(`INSERT INTO performance_sources VALUES(?,?,?) ON CONFLICT(performance_id) DO ${keepRaw ? 'NOTHING' : 'UPDATE SET raw=excluded.raw,updated_at=excluded.updated_at'}`).run(id, JSON.stringify(raw ?? null), keepRaw ? previous!.updated_at : now);
     if (runId) this.db.prepare('INSERT OR IGNORE INTO sync_items VALUES(?,?)').run(runId, id);
     return id;
   }
@@ -115,7 +142,7 @@ export class Store {
     return r ? { ...JSON.parse(r.data), raw: JSON.parse(r.raw || 'null') } : undefined;
   }
   item(id: number): Performance | undefined {
-    const r = this.db.prepare(`SELECT p.*,b.note,b.performance_id AS bookmarked,s.raw FROM performances p LEFT JOIN bookmarks b ON b.performance_id=p.id
+    const r = this.db.prepare(`SELECT p.*,b.note,b.performance_id AS bookmarked,s.raw,${ROW_AGE} FROM performances p LEFT JOIN bookmarks b ON b.performance_id=p.id
       LEFT JOIN performance_sources s ON s.performance_id=p.id WHERE p.id=?`).get(id) as Row | undefined;
     if (!r) return undefined;
     const item = this.mapItem(r);
@@ -125,8 +152,8 @@ export class Store {
   }
   private mapItem(r: Row): Performance {
     // Venue facts are detail-only, keeping list and map responses at their previous size.
-    const { venueInfo: _venueInfo, ...data } = JSON.parse(r.data);
-    return { ...data, id: Number(r.id), updatedAt: r.updated_at, bookmarked: !!r.bookmarked, note: r.note || '' };
+    const { venueInfo: _venueInfo, listedIn: _listedIn, ...data } = JSON.parse(r.data);
+    return { ...data, id: Number(r.id), updatedAt: r.detail_at ?? r.updated_at, bookmarked: !!r.bookmarked, note: r.note || '', ...(r.unlisted ? { unlisted: true } : {}) };
   }
   bookmark(id: number, selected: boolean, note?: string) {
     if (!this.item(id)) throw new Error('공연을 찾을 수 없습니다.');
@@ -135,7 +162,7 @@ export class Store {
     return this.item(id)!;
   }
   search(filters: SearchFilters, all = false): SearchResult {
-    return this.searchProjected(filters, all, 'p.*,b.note,b.performance_id AS bookmarked', row => this.mapItem(row));
+    return this.searchProjected(filters, all, `p.*,b.note,b.performance_id AS bookmarked,${ROW_AGE}`, row => this.mapItem(row));
   }
   /** Large map reads retain metadata and a bounded ordered prefix for truncation. */
   searchMap(filters: SearchFilters): Omit<SearchResult, 'items'> & { items: MapPerformance[] } {
@@ -151,7 +178,10 @@ export class Store {
     if (filters.to) { clauses.push('p.start_date<=?'); params.push(filters.to); }
     if (filters.source) { clauses.push('p.source=?'); params.push(filters.source); }
     if (filters.genre) { clauses.push("json_extract(p.data,'$.genre')=?"); params.push(filters.genre); }
-    if (filters.q) { clauses.push("instr(lower(json_extract(p.data,'$.title') || ' ' || json_extract(p.data,'$.venue')),lower(?))>0"); params.push(filters.q); }
+    // The line break keeps a word from matching across the end of a title and the start of a venue.
+    for (const term of keywordTerms(filters.q || '')) {
+      clauses.push("instr(replace(lower(json_extract(p.data,'$.title') || char(10) || json_extract(p.data,'$.venue')),' ',''),lower(?))>0"); params.push(term);
+    }
     if (filters.bookmarked === 'true') clauses.push('b.performance_id IS NOT NULL');
     if (filters.status === 'upcoming') { clauses.push('p.start_date>?'); params.push(today()); }
     if (filters.status === 'ongoing') { clauses.push('p.start_date<=? AND p.end_date>=?'); params.push(today(),today()); }
@@ -172,7 +202,7 @@ export class Store {
       pendingDetails = Number((this.db.prepare(`SELECT count(*) AS n ${base} AND p.detail_state!='complete'`).get(...params) as Row).n);
       if (trace) { trace({ phase: 'search.pending', durationMs: performance.now() - started, rows: 1 }); started = performance.now(); }
       if (filters.price) { clauses.push("p.detail_state='complete' AND json_extract(p.data,'$.priceType')=?"); params.push(filters.price); }
-      if (filters.age) { clauses.push("p.detail_state='complete' AND instr(json_extract(p.data,'$.age'),?)>0"); params.push(filters.age); }
+      if (filters.age) { const age = agePattern(filters.age); clauses.push(`p.detail_state='complete' AND ${age.sql}`); params.push(age.value); }
       countRows = this.db.prepare(`SELECT p.source,count(*) AS n ${countFrom} WHERE ${clauses.join(' AND ')} GROUP BY p.source`).all(...params) as Row[];
       if (trace) { trace({ phase: 'search.sourceCounts', durationMs: performance.now() - started, rows: countRows.length }); started = performance.now(); }
     }
@@ -194,23 +224,40 @@ export class Store {
     if (trace) { trace({ phase: 'search.rows', durationMs: performance.now() - started, rows: rows.length }); started = performance.now(); }
     const sources: Source[] = filters.source ? [filters.source] : ['kopis','culture'];
     const selectedCities = cities.length ? cities : this.cities().map(c => c.id);
-    const from = filters.from || today(), to = filters.to || today();
+    const from = filters.from, to = filters.to;
     // Compare the newest complete covering run with newer unfinished overlapping runs.
     // One grouped query preserves that precedence without two reads per region/source.
-    const coverage = selectedCities.length ? this.db.prepare(`SELECT city_id,source,
+    const coverage = selectedCities.length && from && to ? this.db.prepare(`SELECT city_id,source,
+      MIN(CASE WHEN state='complete' THEN from_date END) AS first,MAX(CASE WHEN state='complete' THEN to_date END) AS last,
       MAX(CASE WHEN state='complete' AND from_date<=? AND to_date>=? THEN id END) AS complete_id,
       MAX(CASE WHEN state!='complete' AND from_date<=? AND to_date>=? THEN id END) AS incomplete_id
       FROM sync_runs WHERE detail_only=0 AND city_id IN (${selectedCities.map(()=>'?').join(',')})
       AND source IN (${sources.map(()=>'?').join(',')}) GROUP BY city_id,source`)
       .all(from,to,to,from,...selectedCities,...sources) as Row[] : [];
-    const covered = new Set(coverage.filter(row => row.complete_id !== null && (row.incomplete_id === null || Number(row.incomplete_id) < Number(row.complete_id)))
-      .map(row => JSON.stringify([row.city_id,row.source])));
-    const coverageIncomplete = selectedCities.some(city => sources.some(source => !covered.has(JSON.stringify([city,source]))));
+    // Regions that no single run certifies may still be collected in parts. Those need their run history, so one
+    // region that cannot be complete ends the check: a running refresh must not read the history of every region.
+    const uncertified = coverage.filter(row => row.complete_id === null || (row.incomplete_id !== null && Number(row.incomplete_id) > Number(row.complete_id)));
+    // No finite collection can certify a search without a start or an end.
+    const coverageIncomplete = !from || !to || coverage.length < new Set(selectedCities).size * sources.length
+      || uncertified.some(row => !(row.first <= from && row.last >= to)) || uncertified.some(row => !this.coveredInParts(row.source,row.city_id,from,to));
     if (trace) { trace({ phase: 'search.coverage', durationMs: performance.now() - started, rows: coverage.length }); started = performance.now(); }
     const items = rows.map(project);
     if (trace) trace({ phase: 'search.decode', durationMs: performance.now() - started, rows: rows.length });
     return { items, total, page, pages, sourceCounts, pendingDetails,
       partial: coverageIncomplete || (!!(filters.price || filters.age) && pendingDetails > 0), snapshotAt: timestamp() };
+  }
+  /**
+   * Complete runs that adjoin, such as 1-15 and 16-31 December, certify the whole period together.
+   * As with a single run, a part does not count when a newer unfinished run overlaps it.
+   */
+  private coveredInParts(source: Source, cityId: string, from: string, to: string): boolean {
+    const runs = this.db.prepare(`SELECT id,state,from_date,to_date FROM sync_runs WHERE detail_only=0 AND source=? AND city_id=?
+      AND from_date<=? AND to_date>=? ORDER BY from_date`).all(source, cityId, to, from) as Row[];
+    const unfinished = runs.filter(run => run.state !== 'complete');
+    const counts = (run: Row) => run.state === 'complete' && !unfinished.some(u => u.id > run.id && u.from_date <= run.to_date && u.to_date >= run.from_date);
+    let next = from;
+    for (const run of runs) if (run.from_date <= next && run.to_date >= next && counts(run)) next = addDays(run.to_date, 1);
+    return next > to;
   }
   counts() {
     const rows = this.db.prepare('SELECT source,classification,count(*) AS n FROM performances GROUP BY source,classification').all() as Row[];
@@ -232,6 +279,9 @@ export class Store {
   addTask(runId: number, source: Source, city: string, kind: 'list'|'detail', from: string, to: string, page: number, sourceId: string): boolean {
     const key = kind==='list' ? `${from}:${to}:${page}` : sourceId;
     return Number(this.db.prepare('INSERT OR IGNORE INTO sync_tasks(run_id,kind,task_key,source,city_id,from_date,to_date,page,source_id,available_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(runId,kind,key,source,city,from,to,page,sourceId,timestamp()).changes) > 0;
+  }
+  reopenDetail(source: Source, sourceId: string): void {
+    this.db.prepare("UPDATE performances SET detail_state='pending',data=json_set(data,'$.detailState','pending') WHERE source=? AND source_id=? AND detail_state='failed'").run(source,sourceId);
   }
   hasPendingDetail(source: Source, sourceId: string): boolean {
     return !!this.db.prepare("SELECT id FROM sync_tasks WHERE kind='detail' AND source=? AND source_id=? AND state IN ('queued','running') LIMIT 1").get(source,sourceId);

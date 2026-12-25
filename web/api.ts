@@ -104,9 +104,9 @@ export const api = {
 
 function filenameFrom(res: Response, fallback: string): string {
   const header = res.headers.get('content-disposition') || '';
-  const match = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(header);
-  const raw = match?.[1] ? decodeURIComponent(match[1]) : match?.[2];
-  return raw && /^[\w.\- ]+\.xlsx$/i.test(raw) ? raw : fallback;
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+  const raw = encoded ? decodeURIComponent(encoded) : /filename="?([^";]+)"?/i.exec(header)?.[1];
+  return raw && /^[^\\/:*?"<>|\p{Cc}]+\.xlsx$/iu.test(raw) ? raw : fallback;
 }
 
 /** Downloads the Excel snapshot through fetch so server errors can be shown instead of saved as a file. */

@@ -28,6 +28,7 @@ export function Callout({ tone = 'info', title, children, action }: {
 }
 
 export function DetailStateBadge({ item }: { item: Performance }) {
+  if (item.unlisted) return <Badge tone="warn">최근 수집에 없음</Badge>;
   if (item.detailState === 'complete') return null;
   return item.detailState === 'failed'
     ? <Badge tone="danger">상세 수집 실패</Badge>

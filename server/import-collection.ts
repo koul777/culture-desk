@@ -39,6 +39,7 @@ export function importCollection(source: DatabaseSync, target: Store, importKey:
       const targetId=target.upsert(item);
       // Retain the provider checkpoint version, not the publication time, so newer detail can merge later.
       target.db.prepare('UPDATE performances SET updated_at=? WHERE id=?').run(row.updated_at,targetId);
+      if(item.detailState==='complete')target.db.prepare('UPDATE performance_sources SET updated_at=? WHERE performance_id=?').run(row.updated_at,targetId);
       idMap.set(Number(row.id),targetId);
     }
     let addedRuns = 0;

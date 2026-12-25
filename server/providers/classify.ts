@@ -141,16 +141,23 @@ export function resolveCityId(
   return { cityId: city.id, reviewReason: '응답 주소가 수집 도시와 다름' };
 }
 
+// A price written without 원, such as "전석 5000" or "2만". Other numbers are limits, sizes or dates, such as "1인 2매".
+const BARE_PRICE = /(?<![\d:.-])(?:\d+\s*[만천]|\d{3,})(?![\d:.-]|\s*여?\s*(?:명|인|석|좌석|매|장|개|회|팀|년|월|일|시|분))/;
+
 export function inferPriceType(price: string): PriceType {
-  const text = safeText(price);
+  // A parking charge is not an admission charge. The clause ends where the text turns to admission.
+  // An amount per minute or hour is always a parking rate.
+  const text = safeText(price).replace(/\d+\s*(?:분|시간)\s*(?:당|마다)\s*[\d,]+\s*[만천]?\s*원/g, '').replace(/\(\s*주차(?:(?!관람|입장|티켓|석)[^)])*\)|주차(?:(?!무료|관람|입장|티켓|석)[^,/()])*?\d[\d,]*\s*[만천]?\s*원/g, '');
   if (!text) return 'unknown';
-  const amounts = [...text.matchAll(/(\d+(?:,\d{3})*)\s*원/g)].map((m) => Number(m[1].replace(/,/g, '')));
+  // "3만원", "3만 원", "35,000" and "30,000원" are all charges; a free band beside them does not make the show free.
+  const amounts = [...text.matchAll(/(\d+(?:,\d{3})*)\s*[만천백]?\s*원|(\d{1,3}(?:,\d{3})+)(?!,?\d|\s*여?\s*(?:명|인|석|좌석|매|장|개|회|팀))/g)].map((m) => Number((m[1] ?? m[2]).replace(/,/g, '')));
   if (amounts.length) {
     if (amounts.every((n) => n === 0)) return 'free';
     if (amounts.some((n) => n > 0)) return 'paid';
   }
+  if (BARE_PRICE.test(text)) return 'paid';
   if (/무료|free/i.test(text)) return 'free';
-  if (/\d/.test(text)) return 'paid';
+  if (text.includes('유료')) return 'paid';
   return 'unknown';
 }
 

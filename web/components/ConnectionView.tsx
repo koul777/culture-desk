@@ -9,6 +9,7 @@ import type { FilterState } from '../lib/filters';
 import {
   RUN_LABEL, RUN_TONE, canPause, canResume, chunkCount, cityName, formatDateTime, formatPeriod, isIsoDate, number, sourceLabel,
 } from '../lib/format';
+import { dailyLabel } from '../lib/automatic-refresh';
 import { remainingTasks, sourceState } from '../lib/runs';
 import { Badge, Callout } from './Cells';
 import { CityChips, PeriodFields, Pagination } from './Fields';
@@ -25,6 +26,7 @@ function SourcesSection() {
   const cloud = boot.deployment === 'cloud';
   const reloading = isBusy('config:reload');
   const requestingAll = isBusy('details:all');
+  const daily = dailyLabel(boot.automaticRefresh);
   const requestAll = () => run('details:all', async () => {
     try {
       const r = await api.requestDetails({});
@@ -54,7 +56,7 @@ function SourcesSection() {
                   <th scope="row">{s.label}</th>
                   <td data-label="인증키">{boot.published ? <Badge tone="ok">자동 수집에 사용</Badge> : s.configured ? <Badge tone="ok">설정됨</Badge> : <Badge>미연결 · 키 없음</Badge>}</td>
                   <td data-label="수집 상태">
-                    {boot.published ? <Badge tone="ok">매일 자동 갱신</Badge> : <Badge tone={boot.fallback ? 'warn' : state.tone}>{boot.fallback ? '저장소 제한 · 수집 중단' : state.label}</Badge>}
+                    {boot.published ? <Badge tone={daily.tone}>{daily.label}</Badge> : <Badge tone={boot.fallback ? 'warn' : state.tone}>{boot.fallback ? '저장소 제한 · 수집 중단' : state.label}</Badge>}
                     {!boot.published && state.error && <small className="error-text">{state.error}</small>}
                   </td>
                   <td data-label="등록 자료" className="nums">{number(s.count)}건</td>
@@ -414,7 +416,7 @@ export function ConnectionView({ filters, onCityAdded }: { filters: FilterState;
       <header className="view-head">
         <div>
           <h1 id="connection-title">데이터 연결</h1>
-          <p className="view-sub">{boot.published ? '매일 자동갱신한 공연 자료의 상태와 출처를 확인합니다.' : '전국 자동갱신 상태와 API 연결을 확인하고, 필요한 지역·기간을 직접 수집합니다.'}</p>
+          <p className="view-sub">{boot.published ? '공연 자료의 갱신 상태와 출처를 확인합니다.' : '전국 자동갱신 상태와 API 연결을 확인하고, 필요한 지역·기간을 직접 수집합니다.'}</p>
         </div>
       </header>
       {noKeys && !boot.fallback && !boot.published && (

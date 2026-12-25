@@ -5,7 +5,7 @@ export async function workbookSemantics(bytes: Buffer) {
   await workbook.xlsx.load(bytes as any);
   const evidence = workbook.getWorksheet('조회 근거');
   if (!evidence || evidence.getCell('A2').value !== '추출 시각' || typeof evidence.getCell('B2').value !== 'string'
-    || !Number.isFinite(Date.parse(evidence.getCell('B2').value as string))) throw new Error('Export extraction-time contract changed');
+    || !/^\d{4}-\d{2}-\d{2}/.test(evidence.getCell('B2').value as string)) throw new Error('Export extraction-time contract changed');
   const extractionTime = evidence.getCell('B2').value;
   evidence.getCell('B2').value = '<per-read extraction timestamp>';
   const payload = { creator: workbook.creator, worksheets: workbook.worksheets.map(sheet => {

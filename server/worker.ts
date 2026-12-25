@@ -102,6 +102,8 @@ export class Worker {
     if(!this.providers[source]) return 0;
     const item = this.store.internal(source,sourceId);
     if(!item || this.store.hasPendingDetail(source,sourceId)) return 0;
+    // The open detail window polls this state: an earlier failure must not be read as the answer to a new request.
+    this.store.reopenDetail(source,sourceId);
     const id=this.store.createRun(source,item.cityId,item.startDate,item.endDate,true);
     this.store.addTask(id,source,item.cityId,'detail',item.startDate,item.endDate,1,sourceId);
     return 1;

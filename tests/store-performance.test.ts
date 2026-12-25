@@ -135,7 +135,8 @@ test('batched coverage matches historical predicates across mixed run histories 
   }
   const prepare=store.db.prepare.bind(store.db);
   let coverageReads=0;
-  t.mock.method(store.db,'prepare',(sql:string)=>{if(sql.includes('FROM sync_runs')) coverageReads++;return prepare(sql);});
+  // The row query looks up runs only for the rows it returns.
+  t.mock.method(store.db,'prepare',(sql:string)=>{if(sql.includes('FROM sync_runs')&&!sql.includes('AS unlisted')) coverageReads++;return prepare(sql);});
   store.search({from:'2026-11-01',to:'2026-11-30'});
   assert.equal(coverageReads,1,'coverage SQL count must not grow with region count');
 });

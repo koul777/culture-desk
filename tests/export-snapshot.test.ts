@@ -17,11 +17,12 @@ test('export captures caller filters, selected IDs and all evidence before yield
     genre: '음악', sourceGenre: '', address: '', poster: '', sourceUrl: '', price: '', priceType: 'unknown',
     age: '', runtime: '', cast: '', producer: '', organizer: '', contact: '', schedule: '', description: '',
     status: '', detailState: 'complete', classification: 'performance', reviewReason: '', raw: null };
+  // As in a real collection, the run exists before its rows arrive.
+  const run = store.createRun('kopis', city.id, '2026-10-01', '2026-10-31');
   const id = store.upsert(row);
   const otherId = store.upsert({ ...row, source: 'culture', sourceId: 'TEST_EXPORT_OTHER', cityId: other.id,
     title: 'TEST other title', startDate: '2026-11-01', endDate: '2026-11-30' });
   store.bookmark(id, true, 'TEST original note');
-  const run = store.createRun('kopis', city.id, '2026-10-01', '2026-10-31');
   store.setRunState(run, 'complete');
   const otherRun = store.createRun('culture', other.id, '2026-11-01', '2026-11-30');
   store.setRunState(otherRun, 'partial');
@@ -47,7 +48,8 @@ test('export captures caller filters, selected IDs and all evidence before yield
   assert.equal(evidence.getCell('B4').value, String(id), 'Selected IDs belong to the captured selection');
   assert.equal(evidence.getCell('B5').value, '선택 범위 수집 완료');
   assert.equal(evidence.getCell('B6').value, '1');
-  assert.equal(evidence.rowCount, 17, 'Only the originally selected collection run is included');
-  assert.deepEqual(['A17', 'B17', 'C17', 'D17', 'E17'].map(cell => evidence.getCell(cell).value),
-    ['KOPIS', 'TEST province TEST district', '2026-10-01', '2026-10-31', 'complete']);
+  assert.equal(evidence.getCell('B15').value, '지역: TEST province TEST district / 기간: 2026-10-01 ~ 2026-10-31 / 출처: KOPIS');
+  assert.equal(evidence.rowCount, 21, 'Only the originally selected collection run is included');
+  assert.deepEqual(['A21', 'B21', 'C21', 'D21', 'E21'].map(cell => evidence.getCell(cell).value),
+    ['KOPIS', 'TEST province TEST district', '2026-10-01', '2026-10-31', '완료']);
 });

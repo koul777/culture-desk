@@ -36,6 +36,13 @@ test('culture request uses official eight-digit dates and short province name',a
   assert.equal(query.get('from'),'20260501');assert.equal(query.get('to'),'20260520');
   assert.equal(query.get('sido'),'경북');assert.equal(query.get('sigungu'),'안동시');
 });
+test('a culture detail without a fee is unknown, never its performance time',async()=>{
+  const xml=fixture('culture-area-page.xml'),answer=(extra:string)=>createCultureProvider('REGRESSION_KEY',{fetch:async url=>new Response(url.includes('detail')?xml.replace('</serviceTp>','</serviceTp>'+extra):xml)});
+  const item=(await answer('').list(request)).items[0];
+  const timed=await answer('<price></price><usetime>19:30</usetime>').detail(item);
+  assert.deepEqual([timed.price,timed.priceType,timed.schedule],['','unknown','19:30']);
+  assert.equal((await answer('<price>전석 20,000원</price><usetime>19:30</usetime>').detail(item)).priceType,'paid');
+});
 test('KOPIS rows retain official working source URL and reject missing identity',async()=>{
   const xml=fixture('kopis-list-multi.xml');
   const provider=createKopisProvider('REGRESSION_KEY',{fetch:async()=>new Response(xml)});

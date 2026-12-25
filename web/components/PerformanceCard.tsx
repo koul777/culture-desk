@@ -32,7 +32,7 @@ export function PerformanceCard({ item, compact = false, active = false, onLocat
           <p><Ticket size={15} aria-hidden="true" /><span title={price.text}>{price.text}</span></p>
         </div>
         <div className="card-bottom">
-          {status && <Badge tone={status === 'upcoming' ? 'ok' : status === 'ongoing' ? 'accent' : 'neutral'}>{STATUS_LABEL[status]}</Badge>}
+          {item.unlisted ? <Badge tone="warn">최근 수집에 없음</Badge> : status && <Badge tone={status === 'upcoming' ? 'ok' : status === 'ongoing' ? 'accent' : 'neutral'}>{STATUS_LABEL[status]}</Badge>}
           <SourceCell item={item} />
           {onLocate
             ? <button type="button" className="card-locate" onClick={onLocate} aria-label={`${item.title} 지도에서 보기`} title="지도에서 보기"><MapPin size={16} aria-hidden="true" /><span>지도 위치</span></button>

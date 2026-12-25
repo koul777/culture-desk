@@ -4,7 +4,7 @@ import type { MapResult, SearchResult } from '../../shared/types';
 import { api, downloadExport, errorText } from '../api';
 import { useDesk } from '../desk';
 import { PAGE_SIZES, defaultFilters, filterProblem, toSearchFilters, usesDetailFilter, type FilterState } from '../lib/filters';
-import { SOURCES, formatDate, formatDateTime, isIsoDate, number, sourceLabel } from '../lib/format';
+import { SOURCES, formatDate, formatDateTime, formatPeriod, isIsoDate, number, sourceLabel } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { markAfterPaint, markPerformance, type ResultTrace } from '../lib/performance';
 import { activeSummary, sourceState } from '../lib/runs';
@@ -18,7 +18,7 @@ import { SetupGuide } from './SetupGuide';
 import { PerformanceCard } from './PerformanceCard';
 import { DeferredPerformanceMap, preloadPerformanceMap } from './DeferredPerformanceMap';
 import { RegionPicker } from './RegionPicker';
-import { AutomaticRefreshLink } from './AutomaticRefresh';
+import { AutomaticRefreshLink, StaleDataNotice } from './AutomaticRefresh';
 
 export function SourceStrip() {
   const { boot } = useDesk();
@@ -80,6 +80,8 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
   const [retry, setRetry] = useState(0);
   const seq = useRef(0);
   const mapSeq = useRef(0);
+  const mapKey = JSON.stringify([filterKey, signature, retry]);
+  const loadedMapKey = useRef('');
   const searchTrace = useRef<{ result: SearchResult; context: ResultTrace } | null>(null);
   const mapTrace = useRef<{ result: MapResult; context: ResultTrace } | null>(null);
 
@@ -108,20 +110,25 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
     if (problem || !hasData || display !== 'map') return;
     // The module and data load together, including direct visits to #map.
     void preloadPerformanceMap().catch(() => { /* The map placeholder offers a page reload after a chunk failure. */ });
+    setFocusedId(null);
+    // Coming back from the list with the same conditions reuses the map that is already loaded.
+    if (loadedMapKey.current === mapKey) return;
+    loadedMapKey.current = '';
     const controller = new AbortController();
     const context: ResultTrace = { requestId: ++mapSeq.current, filterKey, dataSource: 'map' };
     mapTrace.current = null;
     markPerformance('map-request', { ...context });
-    setMapResult(null); setMapFailed(false); setFocusedId(null);
+    setMapResult(null); setMapFailed(false);
     api.map(searchFilters, controller.signal)
       .then(r => { if (!controller.signal.aborted) {
         markPerformance('map-response', { ...context, count: r.items.length, total: r.total });
         mapTrace.current = { result: r, context };
+        loadedMapKey.current = mapKey;
         setMapResult(r);
       } })
       .catch(() => { if (!controller.signal.aborted) setMapFailed(true); });
     return () => controller.abort();
-  }, [filterKey, signature, display, problem, hasData, retry]);
+  }, [mapKey, display, problem, hasData]);
 
   useEffect(() => {
     const trace = searchTrace.current;
@@ -130,7 +137,9 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
   }, [result, loading, key, page]);
 
   useEffect(() => {
-    if (patch) setResult(r => r && { ...r, items: r.items.map(i => (i.id === patch.item.id ? patch.item : i)) });
+    if (!patch) return;
+    loadedMapKey.current = ''; // The changed record may have a new title or location.
+    setResult(r => r && { ...r, items: r.items.map(i => (i.id === patch.item.id ? patch.item : i)) });
   }, [patch]);
 
   const base = useMemo(() => defaultFilters(boot), [boot]);
@@ -157,6 +166,8 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
     } catch (e) { notify('error', errorText(e)); }
   });
 
+  const reach = boot.published && boot.automaticRefresh;
+  const collected = reach && reach.from && reach.to && (effective.from < reach.from || effective.to > reach.to) ? { from: reach.from, to: reach.to } : null;
   const start = result && result.total ? (result.page - 1) * effective.limit + 1 : 0;
   const end = result ? Math.min(result.total, result.page * effective.limit) : 0;
 
@@ -183,6 +194,7 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
         <span>전국 {number(boot.cities.length)}개 지역 검색</span>
         <AutomaticRefreshLink />
       </div>
+      <StaleDataNotice />
 
       {!hasData ? <SetupGuide /> : (
         <>
@@ -251,7 +263,7 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
             )}
             {result && !problem && result.partial && !(detailFilter && pending > 0) && (
               <details className="coverage-note">
-                <summary>현재 수집된 공연 자료를 표시합니다 <span>수집 범위 안내</span></summary>
+                <summary>{collected ? `${formatPeriod(collected.from, collected.to)}에 하는 공연만 수집한 자료입니다` : '현재 수집된 공연 자료를 표시합니다'} <span>{collected ? '그 밖의 날에만 하는 공연은 없음' : '수집 범위 안내'}</span></summary>
                 <div><p>선택한 지역·기간 중 아직 수집하지 않은 범위가 있습니다. 결과가 없더라도 해당 지역에 공연이 없다는 뜻은 아닙니다.{progress.active > 0 && ` 현재 수집 ${number(progress.active)}개가 진행 중입니다.`}</p><button type="button" className="text-button" onClick={() => go('connection')}>{boot.published ? '갱신 상태 보기' : '공연 더 가져오기'}<ArrowUpRight size={14} aria-hidden="true" /></button></div>
               </details>
             )}
@@ -309,6 +321,7 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
             ) : (
               <div className="empty">
                 <h3>선택 조건의 등록 자료 0건</h3>
+                {collected && <p><strong>공연일 {formatPeriod(collected.from, collected.to)}만 수집했습니다.</strong> 기간을 이 안으로 바꿔 조회하세요.</p>}
                 <p>해당 도시에 공연이 없다는 뜻이 아닙니다. 수집한 API 자료 중 조건에 맞는 항목이 없거나, 아직 수집하지 않은 범위일 수 있습니다.</p>
                 <ul className="empty-coverage">
                   {boot.sources.map(s => {
@@ -324,7 +337,7 @@ export function SearchView({ filters, setFilters, display }: { filters: FilterSt
             {result && !problem && (
               <footer className="results-foot">
                 <p className="muted nums">
-                  {result.total ? `목록 행 ${number(start)}–${number(end)} / ${number(result.total)}` : '목록 행 0'} · 조회 시각 {formatDateTime(result.snapshotAt)}
+                  {result.total ? `목록 행 ${number(start)}–${number(end)} / ${number(result.total)}` : '목록 행 0'} · {boot.published || boot.fallback ? '자료 기준' : '조회 시각'} {formatDateTime(result.snapshotAt)}
                 </p>
                 <label className="field field-inline">
                   <span className="field-label">쪽당</span>

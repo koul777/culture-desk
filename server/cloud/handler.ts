@@ -9,7 +9,7 @@ import { REFRESH_SCHEDULE } from './refresh-schedule.js';
 import { handleVWorldRequest, isVWorldRoute } from '../vworld.js';
 import { today } from '../dates.js';
 import { PublishedResponseCache } from './published-response-cache.js';
-import { annotateReadonlyExport, databaseFailed, databaseSucceeded, defaultDatabaseCircuit, DATABASE_UNAVAILABLE_MESSAGE,
+import { databaseFailed, databaseSucceeded, defaultDatabaseCircuit, DATABASE_UNAVAILABLE_MESSAGE,
   isReadonlyFallbackRoute, loadReadonlyFallback, mayAttemptDatabase, unavailableRefresh,
   type ReadonlyFallbackOptions, type ReadonlyModel } from './readonly-fallback.js';
 
@@ -111,7 +111,7 @@ async function serveStoredRequest(store:Store,request:Request,options:CloudOptio
   try {
     // HEAD executes the same read path but returns no body, including fallback metadata transformations.
     const injected=await runtime.app.inject({method:(method==='HEAD'?'GET':method) as any,url:url.pathname+url.search,
-      headers:{host:'localhost:4317','x-culture-request':'1',...(body!==undefined?{'content-type':'application/json'}:{})},payload:body});
+      headers:{host:'localhost:4317','x-culture-request':'1',...(fallback&&!published?{'x-culture-outage':'1'}:{}),...(body!==undefined?{'content-type':'application/json'}:{})},payload:body});
     if(injected.statusCode>=500)throw new Error('Local request failed');
     if(injected.rawPayload.byteLength>MAX_API_RESPONSE_BYTES)return capacity();
     let response:Response;
@@ -135,9 +135,7 @@ async function serveStoredRequest(store:Store,request:Request,options:CloudOptio
     }else{
       const responseHeaders=new Headers(headers);
       for(const name of ['content-type','content-disposition'])if(injected.headers[name])responseHeaders.set(name,String(injected.headers[name]));
-      const bytes=fallback&&!published&&route==='/api/export.xlsx'&&injected.statusCode===200?await annotateReadonlyExport(injected.rawPayload,fallback.metadata):injected.rawPayload;
-      if(bytes.byteLength>MAX_API_RESPONSE_BYTES)return capacity();
-      response=new Response(new Uint8Array(bytes),{status:injected.statusCode,headers:responseHeaders});
+      response=new Response(new Uint8Array(injected.rawPayload),{status:injected.statusCode,headers:responseHeaders});
     }
     if(fallback){response.headers.set('X-Culture-Data-Mode',published?'published':'snapshot');response.headers.set('X-Culture-Snapshot-At',fallback.metadata.snapshotAt);}
     return method==='HEAD'?new Response(null,{status:response.status,headers:response.headers}):response;

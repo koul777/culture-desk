@@ -28,6 +28,8 @@ export interface VenueInfo {
 }
 export interface Performance extends Omit<PerformanceInput, 'raw'> {
   id: number; updatedAt: string; bookmarked: boolean; note: string;
+  /** Set when a later complete collection of its region and period did not list it: it may be cancelled or registered again. */
+  unlisted?: true;
   /** Detail responses only. */
   venueInfo?: VenueInfo;
 }

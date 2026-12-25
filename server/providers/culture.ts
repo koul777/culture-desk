@@ -175,7 +175,7 @@ function mapCultureDetailRow(row: Record<string, string>, cityId: string, key: s
     serviceTp: row.serviceTp || row.servicetp || 'A',
     title,
   });
-  const price = safeText(row.useFee || row.price || row.usetime);
+  const price = safeText(row.useFee || row.price); // usetime is the performance time, kept as the schedule below.
   const description = safeText(row.contents1 || row.contents || row.subtitle);
   const raw = scrubRaw(row, key);
   assertNoSecrets(raw, key);

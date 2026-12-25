@@ -63,6 +63,8 @@ test('fallback Excel contains selected public rows and explicitly records the sa
   const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(Buffer.from(await response.arrayBuffer()) as any);
   assert.equal(workbook.getWorksheet('공연 목록')!.rowCount,2);
   const contents=JSON.stringify(workbook.model);assert.match(contents,/임시 조회 자료/);assert.ok(contents.includes(snapshotAt));assert.ok(!contents.includes('TEST_PRIVATE_NOTE'));assert.ok(!contents.includes('TEST_PRIVATE_KEY'));
+  // Above the list of collection runs, which is hundreds of rows long for a nationwide snapshot.
+  assert.equal(workbook.getWorksheet('조회 근거')!.getCell('A17').value,'임시 조회 자료');
 });
 
 test('fallback never queues mutations, retains origin protection, and reports a 60s retry delay',async()=>{

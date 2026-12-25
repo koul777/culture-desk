@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, ExternalLink, ImageOff, ListChecks, LoaderCircle, RefreshCw } from 'lucide-react';
+import { scheduleText } from '../../shared/schedule';
 import type { Performance } from '../../shared/types';
 import { api, errorText } from '../api';
 import { useDesk } from '../desk';
@@ -49,6 +50,7 @@ export function DetailDialog({ id, onClose }: { id: number; onClose: () => void 
   const [show3D, setShow3D] = useState(false);
   const latest = useRef(id);
   latest.current = id;
+  const asking = useRef(false);
 
   const load = async () => {
     try {
@@ -62,9 +64,13 @@ export function DetailDialog({ id, onClose }: { id: number; onClose: () => void 
   useEffect(() => { if (patch && patch.item.id === id) setItem(patch.item); }, [patch, id]);
 
   useInterval(async () => {
+    // One question at a time: a slow answer must not pile up requests or arrive after a newer one.
+    if (asking.current) return;
     if (polls >= MAX_POLLS) { setWatching(false); return; }
     setPolls(n => n + 1);
+    asking.current = true;
     const fresh = await load();
+    asking.current = false;
     if (fresh && fresh.detailState !== 'pending') {
       setWatching(false);
       publish(fresh);
@@ -123,6 +129,11 @@ export function DetailDialog({ id, onClose }: { id: number; onClose: () => void 
       {!item && !error && <p className="loading-inline" role="status"><LoaderCircle size={16} className="spin" aria-hidden="true" />불러오는 중</p>}
       {item && (
         <div className="detail">
+          {item.unlisted && (
+            <Callout tone="warn" title="최근 수집에 없는 공연입니다">
+              {formatDateTime(item.updatedAt)}에 받은 내용입니다. 그 뒤 수집에서는 출처 목록에 없었습니다. 취소되었거나 다시 등록되었을 수 있으니 원문에서 확인하세요.
+            </Callout>
+          )}
           {item.detailState !== 'complete' && (
             <Callout
               tone={item.detailState === 'failed' ? 'danger' : 'warn'}
@@ -148,7 +159,7 @@ export function DetailDialog({ id, onClose }: { id: number; onClose: () => void 
             <Poster item={item} />
             <dl className="detail-list">
               <Row label="기간"><span className="nums">{formatPeriod(item.startDate, item.endDate)}</span></Row>
-              <Row label="일시 원문"><Value item={item} value={item.schedule} multiline /></Row>
+              <Row label="공연 요일·시각"><Value item={item} value={scheduleText(item.schedule)} multiline /></Row>
               <Row label="공연장">{item.venue || <span className="missing">공연장 미상</span>}{canViewVenue3D(item) && <button type="button" className="button button-small detail-venue-3d" onClick={() => setShow3D(true)}><Box size={14} aria-hidden="true" />3D로 보기</button>}</Row>
               <Row label="주소"><Value item={item} value={item.address} /></Row>
               <Row label="장르">
@@ -164,8 +175,8 @@ export function DetailDialog({ id, onClose }: { id: number; onClose: () => void 
               <Row label="출연진"><Value item={item} value={item.cast} multiline /></Row>
               <Row label="제작"><Value item={item} value={item.producer} multiline /></Row>
               <Row label="주최"><Value item={item} value={item.organizer} multiline /></Row>
-              <Row label="문의"><Value item={item} value={item.contact} /></Row>
-              {item.status.trim() && <Row label="원문 상태">{item.status}</Row>}
+              <Row label={item.source === 'kopis' ? '공연장 전화' : '문의처'}><Value item={item} value={item.contact} /></Row>
+              {item.status.trim() && <Row label="원문 상태">{item.status} <span className="muted">(수집 당시)</span></Row>}
               <Row label="자료 갱신"><span className="nums">{formatDateTime(item.updatedAt)}</span></Row>
             </dl>
           </div>
