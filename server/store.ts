@@ -240,15 +240,19 @@ export class Store {
     // Small map selections keep the original plan. Search/export never set this option.
     const mapRowLimit = options.mapRowLimit !== undefined && countRows.reduce((sum, row) => sum + Number(row.n), 0) >= MAP_CTE_MIN_ROWS
       ? options.mapRowLimit : undefined;
-    const rows = mapRowLimit === undefined
+    // GROUP BY returns no rows only when no source matched, including legacy sources.
+    // Avoid a second scan of every title/venue in an empty result.
+    const rows = !countRows.length ? [] : mapRowLimit === undefined
       ? this.db.prepare(`SELECT ${columns} ${filtered} ORDER BY p.start_date DESC,p.id DESC ${all ? '' : 'LIMIT ? OFFSET ?'}`).all(...params, ...(all ? [] : [limit, (page-1)*limit])) as Row[]
       : this.db.prepare(`WITH selected AS MATERIALIZED (
           SELECT p.id,p.start_date ${filtered} ORDER BY p.start_date DESC,p.id DESC LIMIT ?
         ) SELECT ${columns} FROM selected JOIN performances p ON p.id=selected.id ORDER BY p.start_date DESC,p.id DESC`).all(...params, mapRowLimit) as Row[];
     if (trace) { trace({ phase: 'search.rows', durationMs: performance.now() - started, rows: rows.length }); started = performance.now(); }
     const sources: Source[] = filters.source ? [filters.source] : ['kopis','culture'];
-    const selectedCities = cities.length ? cities : this.cities().map(c => c.id);
     const from = filters.from, to = filters.to;
+    // Coverage needs only IDs, and no city lookup at all without both dates.
+    const selectedCities = cities.length || !from || !to ? cities
+      : (this.db.prepare('SELECT id FROM cities').all() as Row[]).map(row => row.id as string);
     // Compare the newest complete covering run with newer unfinished overlapping runs.
     // One grouped query preserves that precedence without two reads per region/source.
     const coverage = selectedCities.length && from && to ? this.db.prepare(`SELECT city_id,source,

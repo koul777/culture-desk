@@ -11,6 +11,31 @@ const record = (id: number, changes: Partial<PerformanceInput> = {}): Performanc
   classification: 'performance', reviewReason: '', raw: null, ...changes,
 });
 
+test('empty searches preserve pending counts, complete coverage and legacy rows', t => {
+  const store = new Store(':memory:', NATIONAL_CITIES.filter(city => city.id === 'andong'));
+  t.after(() => store.close());
+  const dates = { from: '2026-10-01', to: '2026-10-31' };
+  for (const source of ['kopis', 'culture'] as const) {
+    const run = store.createRun(source, 'andong', dates.from, dates.to);
+    store.setRunState(run, 'complete');
+  }
+  store.upsert(record(1, { detailState: 'pending' }));
+  store.upsert(record(2, { source: 'historical' as any, title: '오래된공연' }));
+  for (const search of [(f: SearchFilters) => store.search(f), (f: SearchFilters) => store.searchMap(f)]) {
+    const empty = search({ ...dates, q: '해당없음' });
+    assert.deepEqual(empty.items, []);
+    assert.equal(empty.partial, false);
+    const pending = search({ ...dates, price: 'free' });
+    assert.deepEqual(pending.items, []);
+    assert.equal(pending.pendingDetails, 1);
+    assert.equal(pending.partial, true);
+    const old = search({ ...dates, q: '오래된공연' });
+    assert.equal(old.total, 0);
+    assert.equal(old.items.length, 1);
+    assert.equal(search({ q: '해당없음' }).partial, true);
+  }
+});
+
 test('search metadata counts pending detail before price and age while preserving empty, unknown and bookmarked groups', t => {
   const store = new Store(':memory:', NATIONAL_CITIES);
   t.after(() => store.close());
